@@ -17,6 +17,10 @@
 
 </div>
 
+## Aion support in this fork
+
+The `feat/aion-instruct` branch adds support for Microsoft's Aion 1.0 Instruct 2.3B GGUF models. See the [Aion build, usage, compatibility and test guide](docs/models/aion.md). Build this branch from source; the upstream binaries linked below do not include this fork's changes.
+
 ## Description
 
 The main goal of `llama.cpp` is to enable LLM (and MLLM) inference with minimal setup and state-of-the-art performance on a wide range of hardware - locally and in the cloud.

@@ -112,6 +112,33 @@ sibling server log retain the actual responses. Use the single-configuration
 binary path on Linux/macOS. `--expect-unsupported` is available for a negative
 control against an unmodified upstream build.
 
+## Recorded verification
+
+Source commit `a62af2a5fe2909207917c2154f90431c57f8c1a3` was built and exercised
+on Windows x64 with MSVC 19.44, CPU inference, four threads and a 4096-token
+context. Model files were downloaded at pinned revisions and SHA-256 verified.
+See [the sanitized measured responses and model hashes](aion-validation.json).
+
+- Both Xylolabs `Q4_K_M` and AtomicChat `AD-Q4_K_M` returned `Friday` for the
+  extraction test and `VIOLET` for the 2471-token retrieval prompt. The retrieval
+  prompt crosses the model's 2048-token sliding window.
+- The Xylolabs model additionally returned a parsed OpenAI-format `get_weather`
+  call with `{"city":"Paris"}`. The tool was **not executed**.
+- An unmodified build of upstream commit
+  `bb22f878d0093ba2ee34f7bb8d5c1a3feec8b25b` rejected the actual Xylolabs GGUF as
+  unknown architecture `aion`.
+- Targeted Python converter/GGUF tests: **34 passed, 3 skipped**.
+- Targeted CTest tests (`test-aion`, `test-chat-peg-parser`,
+  `test-chat-auto-parser`, `test-chat-template`): **4 passed**.
+- The broader `tests/test_conversion*.py gguf-py/tests` command had **72 passed,
+  3 skipped, 8 failed, 177 subtests passed**. All eight failing FP8 test IDs also
+  failed on the unmodified upstream checkout in this environment; there were no
+  new failing IDs. This is **not** a claim of a clean full-suite run.
+
+These are CPU smoke/regression tests, not a model-quality benchmark. CUDA/other
+GPU backends, full 32768-token contexts and full Transformers logit parity have
+not been qualified.
+
 ## Attribution and license
 
 The initial converter, architecture registration, tensor layout and graph are

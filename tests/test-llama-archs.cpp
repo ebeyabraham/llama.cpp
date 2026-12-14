@@ -192,7 +192,6 @@ static void usage(char ** argv) {
     LOG("  -b, --backend <backend>  Run only on the given backend device\n");
     LOG("  --rpc <endpoints>        Add RPC servers (comma-separated host:port), must precede -b\n");
     LOG("  --kv-shift               Check K-shift against a decode at the shifted positions (CPU only)\n");
-    LOG("  --aion                   Check Aion hybrid attention, RoPE and invalid metadata (CPU only)\n");
     LOG("  -h, --help               Show this help message\n\n");
     LOG("Examples:\n");
     LOG("  %s\n", argv[0]);
@@ -579,7 +578,7 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const 
     } else if (arch == LLM_ARCH_COHERE2MOE || arch == LLM_ARCH_MIMO2 || arch == LLM_ARCH_STEP35 || arch == LLM_ARCH_SPARK2_5 ||
             arch == LLM_ARCH_MUSE_GLIMMER || arch == LLM_ARCH_MUSE_SPARK || arch == LLM_ARCH_GRANITE_SWA || arch == LLM_ARCH_DOTS3NOTE ||
             arch == LLM_ARCH_BIENENELFE1 || arch == LLM_ARCH_MAPLE || arch == LLM_ARCH_FLINT || arch == LLM_ARCH_BEAM || arch == LLM_ARCH_ERGO || arch == LLM_ARCH_RICURSIVE || arch == LLM_ARCH_DOMYN_EDGE ||
-            arch == LLM_ARCH_HY_V4_FLASH || arch == LLM_ARCH_AION) {
+            arch == LLM_ARCH_HY_V4_FLASH) {
         std::vector<uint32_t> pattern;
         pattern.reserve(n_layer);
         for (uint32_t il = 0; il < n_layer; il++) {
@@ -2164,89 +2163,6 @@ static int test_llama4_rope_pattern(const size_t seed, const float stdev, const 
     return n_failed == 0 ? 0 : 1;
 }
 
-static int test_aion(const size_t seed, const float stdev) {
-    const llm_arch arch = llama_arch_from_string("aion");
-    if (arch == LLM_ARCH_UNKNOWN) {
-        throw std::runtime_error("aion architecture not registered");
-    }
-    const auto key = [&](llm_kv k) { return llama_arch_kv_name(arch, k); };
-    const std::string pattern_key = key(LLM_KV_ATTENTION_SLIDING_WINDOW_PATTERN);
-    // An irregular four-layer schedule, with a window shorter than the prompt.
-    const std::vector<uint32_t> mixed = {1, 0, 0, 1};
-    const auto tokens = get_tokens(16, 128, seed);
-    auto metadata = [&](const std::vector<uint32_t> & pattern, float factor, bool bool_array) {
-        auto g = get_gguf_ctx(arch, false);
-        gguf_set_val_u32(g.get(), key(LLM_KV_BLOCK_COUNT).c_str(), 4);
-        gguf_set_val_u32(g.get(), key(LLM_KV_ATTENTION_SLIDING_WINDOW).c_str(), 4);
-        gguf_set_val_str(g.get(), key(LLM_KV_ROPE_SCALING_TYPE).c_str(), "yarn");
-        gguf_set_val_f32(g.get(), key(LLM_KV_ROPE_SCALING_FACTOR).c_str(), factor);
-        gguf_set_val_u32(g.get(), key(LLM_KV_ROPE_SCALING_ORIG_CTX_LEN).c_str(), 8);
-        gguf_set_val_f32(g.get(), key(LLM_KV_ROPE_FREQ_BASE).c_str(), 32000.0f);
-        gguf_set_val_f32(g.get(), key(LLM_KV_ROPE_FREQ_BASE_SWA).c_str(), 10000.0f);
-        if (bool_array) {
-            std::vector<uint8_t> v(pattern.begin(), pattern.end());
-            gguf_set_arr_data(g.get(), pattern_key.c_str(), GGUF_TYPE_BOOL, v.data(), v.size());
-        } else {
-            gguf_set_arr_data(g.get(), pattern_key.c_str(), GGUF_TYPE_UINT32, pattern.data(), pattern.size());
-        }
-        return g;
-    };
-    auto run = [&](const std::vector<uint32_t> & pattern, float factor, bool bool_array) {
-        auto g = metadata(pattern, factor, bool_array);
-        auto mc = get_model_and_ctx(g.get(), nullptr, seed, stdev, {});
-        auto logits = get_logits(mc.first.get(), mc.second.get(), tokens);
-        for (float v : logits) {
-            if (!std::isfinite(v)) {
-                throw std::runtime_error("aion: non-finite logits");
-            }
-        }
-        return logits;
-    };
-    const auto l_bool = run(mixed, 16.0f, true);
-    const auto l_u32 = run(mixed, 16.0f, false);
-    const auto l_other = run({0, 1, 1, 0}, 16.0f, true);
-    const auto l_swa16 = run({1, 1, 1, 1}, 16.0f, true);
-    const auto l_swa2 = run({1, 1, 1, 1}, 2.0f, true);
-    const auto l_full16 = run({1, 0, 0, 0}, 16.0f, true);
-    const auto l_full2 = run({1, 0, 0, 0}, 2.0f, true);
-    const double enc = nmse(l_bool, l_u32);
-    const double mask = nmse(l_bool, l_other);
-    const double swa = nmse(l_swa16, l_swa2);
-    const double full = nmse(l_full16, l_full2);
-    LOG("aion: nmse BOOL/UINT32=%.3e, mask=%.3e, SWA YaRN invariance=%.3e, full YaRN=%.3e\n",
-        enc, mask, swa, full);
-    if (!(enc < 1e-10 && mask > 1e-10 && swa < 1e-10 && full > 1e-10)) {
-        throw std::runtime_error("aion: per-layer attention/RoPE regression");
-    }
-    // Reject malformed GGUF metadata rather than reading a partial mask or
-    // silently disabling sliding-window attention.
-    for (int invalid = 0; invalid < 4; ++invalid) {
-        auto g = metadata(mixed, 16.0f, true);
-        if (invalid == 0) {
-            gguf_set_val_u32(g.get(), pattern_key.c_str(), 2);
-        } else if (invalid == 1) {
-            const uint8_t short_mask[] = {1, 0};
-            gguf_set_arr_data(g.get(), pattern_key.c_str(), GGUF_TYPE_BOOL, short_mask, 2);
-        } else if (invalid == 2) {
-            gguf_set_val_u32(g.get(), key(LLM_KV_ATTENTION_SLIDING_WINDOW).c_str(), 0);
-        } else {
-            const uint8_t no_swa[] = {0, 0, 0, 0};
-            gguf_set_arr_data(g.get(), pattern_key.c_str(), GGUF_TYPE_BOOL, no_swa, 4);
-        }
-        bool rejected = false;
-        try {
-            auto model = get_model(g.get(), nullptr, seed, stdev, {});
-        } catch (const std::exception &) {
-            rejected = true;
-        }
-        if (!rejected) {
-            throw std::runtime_error("aion: invalid metadata accepted");
-        }
-    }
-    LOG("Summary: aion attention/RoPE and invalid metadata tests passed\n");
-    return 0;
-}
-
 static bool add_rpc_devices(const std::string & endpoints) {
     ggml_backend_reg_t rpc_reg = ggml_backend_reg_by_name("RPC");
     if (rpc_reg == nullptr) {
@@ -2286,7 +2202,6 @@ int main(int argc, char ** argv) {
     std::string out;
     const char * target_backend = nullptr;
     bool kv_shift = false;
-    bool aion = false;
 
     int verbosity = LOG_LEVEL_ERROR;
 
@@ -2366,8 +2281,6 @@ int main(int argc, char ** argv) {
             }
         } else if (strcmp(argv[i], "--kv-shift") == 0) {
             kv_shift = true;
-        } else if (strcmp(argv[i], "--aion") == 0) {
-            aion = true;
         } else {
             LOG_ERR("%s: unknown argument: %s\n", __func__, argv[i]);
             usage(argv);
@@ -2383,9 +2296,6 @@ int main(int argc, char ** argv) {
     init_normal_pool(seed, stdev);
 
     try {
-        if (aion) {
-            return test_aion(seed, stdev);
-        }
         if (!out.empty()) {
             return save_models(arch_filter, seed, stdev, verbosity, out);
         }

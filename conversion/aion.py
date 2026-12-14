@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-# Adapted from the Xylolabs Aion port; attribution and MIT notice: licenses/LICENSE-aion.
+# Adapted from the Xylolabs Aion port; attribution and MIT notice: src/models/aion.cpp.
 
 import math
 

@@ -38,12 +38,6 @@ env:
   LLAMA_ARG_LOG_TIMESTAMPS: 1
 
 jobs:
-  cann-disabled:
-    # Keep a valid jobs mapping without enabling the unavailable CANN runners.
-    if: ${{ false }}
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "CANN builds remain disabled pending dedicated runners."
 # TODO: this build is disabled to save Github Actions resources (https://github.com/ggml-org/llama.cpp/pull/23705)
 #       in order to enable it again, we have to provision dedicated runners  to run it
 #  openEuler-latest-cann:

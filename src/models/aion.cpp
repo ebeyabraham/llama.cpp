@@ -1,5 +1,5 @@
 // Aion Instruct (microsoft/Aion-1.0-Instruct-2.3B)
-// Adapted from the Xylolabs Aion port; attribution and MIT notice: docs/models/aion.md.
+// Adapted from the Xylolabs Aion port; attribution and MIT notice: licenses/LICENSE-aion.
 //
 // A dense decoder with Qwen3's block (pre-norm RMSNorm, GQA with an RMSNorm on each query and key
 // head, SwiGLU, tied embeddings) and two things Qwen3 does not have:

@@ -63,7 +63,9 @@ def test_aion_metadata_roundtrip(tmp_path, full_theta, swa_theta):
     writer.close()
     reader = gguf.GGUFReader(tmp_path / "metadata.gguf")
     def value(key):
-        return reader.get_field(key).contents()
+        field = reader.get_field(key)
+        assert field is not None, f"Missing GGUF metadata field: {key}"
+        return field.contents()
     assert value("general.architecture") == "aion"
     assert value("aion.attention.sliding_window_pattern") == [i not in FULL_LAYERS for i in range(28)]
     assert value("aion.attention.sliding_window") == 2048
